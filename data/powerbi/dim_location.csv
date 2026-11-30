@@ -1,0 +1,15 @@
+location_key,district_khan,urban_zone,distance_to_cadt_km,latitude,longitude,benchmark_median_usd
+1,Boeng Keng Kang,Inner City,12.0,11.5504,104.9232,850.0
+2,Chamkar Mon,Inner City,12.5,11.5449,104.9256,750.0
+3,Chbar Ampov,Outer Suburb,16.0,11.5284,104.9567,500.0
+4,Chroy Changvar,Campus Zone,2.5,11.6167,104.935,380.0
+5,Dangkao,Outer Suburb,21.0,11.4922,104.8825,280.0
+6,Daun Penh,Inner City,9.5,11.573,104.923,700.0
+7,Kamboul,Outer Suburb,25.0,11.526,104.769,220.0
+8,Mean Chey,Outer Suburb,16.5,11.5222,104.908,380.0
+9,Pou Senchey,Outer Suburb,19.5,11.5564,104.8239,260.0
+10,Prampir Makara,Inner City,10.5,11.5625,104.912,550.0
+11,Prek Pnov,Outer Suburb,11.0,11.6625,104.855,240.0
+12,Russey Keo,Northern Hub,5.5,11.6195,104.9042,320.0
+13,Sen Sok,Outer Suburb,12.0,11.5912,104.8681,420.0
+14,Tuol Kouk,Inner City,10.0,11.5761,104.8965,550.0

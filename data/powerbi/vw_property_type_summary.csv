@@ -1,0 +1,6 @@
+district_khan,urban_zone,property_category,furnishing_status,affordability_tier,listing_count,median_rent_usd,avg_rent_usd,avg_area_sqm,avg_price_per_sqm
+Chamkar Mon,Inner City,Studio/Apartment,Semi-Furnished,Luxury,7,2500.0,2457.14,169.86,18.4
+Boeng Keng Kang,Inner City,Studio/Apartment,Semi-Furnished,Luxury,2,2305.0,2305.0,185.0,12.47
+Chroy Changvar,Campus Zone,Studio/Apartment,Semi-Furnished,Luxury,1,4000.0,4000.0,100.0,40.0
+Chroy Changvar,Campus Zone,Studio/Apartment,Semi-Furnished,Mid-Range,1,650.0,650.0,66.0,9.85
+Daun Penh,Inner City,Studio/Apartment,Semi-Furnished,Luxury,1,850.0,850.0,124.5,6.83
