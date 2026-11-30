@@ -41,13 +41,6 @@ from dashboard.theme import (
     render_listing_grid,
 )
 
-st.set_page_config(
-    page_title="Phnom Penh Rental Market Intelligence",
-    page_icon="🏙️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
-
 PLOTLY_CFG = {
     "displaylogo": False,
     "modeBarButtonsToRemove": ["lasso2d", "select2d", "autoScale2d"],
@@ -94,6 +87,12 @@ def _clean_keywords(series: pd.Series) -> list[str]:
 
 
 def main() -> None:
+    st.set_page_config(
+        page_title="Phnom Penh Rental Market Intelligence",
+        page_icon="🏙️",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
     inject_dashboard_css()
 
     try:

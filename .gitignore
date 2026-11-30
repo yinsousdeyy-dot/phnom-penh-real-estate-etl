@@ -1,10 +1,10 @@
-# Environment & secrets
+# Environment & secrets (never commit credentials)
 .env
+.streamlit/secrets.toml
 
-# Raw, processed, & Power BI exported datasets (never commit raw CSV/Excel files)
+# Raw & intermediate local ETL snapshots (keep data/powerbi/*.csv tracked for Streamlit Cloud)
 data/raw/
 data/processed/
-data/powerbi/*.csv
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/powerbi/.gitkeep
