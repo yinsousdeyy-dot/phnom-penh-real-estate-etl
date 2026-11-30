@@ -1,2 +1,5 @@
 property_type_key,property_category,furnishing_status
-1,Studio/Apartment,Semi-Furnished
+1,Borey/House,Fully Furnished
+2,Condominium,Fully Furnished
+3,Student Room,Semi-Furnished
+4,Studio/Apartment,Fully Furnished
