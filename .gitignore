@@ -1,0 +1,28 @@
+# Environment & secrets
+.env
+
+# Raw, processed, & Power BI exported datasets (never commit raw CSV/Excel files)
+data/raw/
+data/processed/
+data/powerbi/*.csv
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/powerbi/.gitkeep
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Airflow logs & runtime files
+logs/
+airflow-logs/
+*.pid
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

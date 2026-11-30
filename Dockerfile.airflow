@@ -1,0 +1,6 @@
+FROM apache/airflow:2.9.3-python3.11
+
+USER airflow
+COPY requirements-airflow.txt /tmp/requirements-airflow.txt
+RUN pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements-airflow.txt \
+    || pip install --no-cache-dir -r /tmp/requirements-airflow.txt

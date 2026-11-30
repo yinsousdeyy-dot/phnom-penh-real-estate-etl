@@ -1,0 +1,5 @@
+skills:
+
+1. Tone: simple clean and easily understanding contextual English, the rule is that even non-technical IT still be completely understand. and make the English simply read for teammates too. even whose English level B1-B2 still catch on it.
+2. Target Audience: lecturers(sam sreyleak, statistical data analysis, data engineering) and classmate.
+3. Action: make clean data visualization, and apply the correct color theory, and update the UI and dashboard look attractive to the target audience.
