@@ -29,6 +29,35 @@ USER_AGENT: str = (
     "(Cambodia Academy of Digital Technology; Data Engineering Course)"
 )
 
+# Ubuntu Server, Hadoop (HDFS + YARN), and Apache Hive Data Lake configuration
+ENABLE_HADOOP_HIVE: bool = os.getenv("ENABLE_HADOOP_HIVE", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+UBUNTU_SERVER_HOST: str = os.getenv("UBUNTU_SERVER_HOST", "localhost")
+UBUNTU_SSH_PORT: int = int(os.getenv("UBUNTU_SSH_PORT", "22"))
+UBUNTU_SSH_USER: str = os.getenv("UBUNTU_SSH_USER", "ubuntu")
+
+HDFS_NAMENODE_HOST: str = os.getenv("HDFS_NAMENODE_HOST", UBUNTU_SERVER_HOST)
+HDFS_IPC_PORT: int = int(os.getenv("HDFS_IPC_PORT", "9000"))
+HDFS_WEBHDFS_PORT: int = int(os.getenv("HDFS_WEBHDFS_PORT", "9870"))
+HDFS_USER: str = os.getenv("HDFS_USER", "hadoop")
+HDFS_BASE_DIR: str = os.getenv("HDFS_BASE_DIR", "/phnom_penh").rstrip("/")
+HDFS_MODE: str = os.getenv("HDFS_MODE", "auto").strip().lower()  # auto | webhdfs | cli
+
+YARN_RM_HOST: str = os.getenv("YARN_RM_HOST", HDFS_NAMENODE_HOST)
+YARN_RM_PORT: int = int(os.getenv("YARN_RM_PORT", "8088"))
+HADOOP_HOME: str = os.getenv("HADOOP_HOME", "/opt/hadoop")
+
+HIVE_HOST: str = os.getenv("HIVE_HOST", HDFS_NAMENODE_HOST)
+HIVE_PORT: int = int(os.getenv("HIVE_PORT", "10000"))
+HIVE_DATABASE: str = os.getenv("HIVE_DATABASE", "phnom_penh_lake")
+HIVE_USER: str = os.getenv("HIVE_USER", HDFS_USER)
+HIVE_PASSWORD: str = os.getenv("HIVE_PASSWORD", "")
+HIVE_MODE: str = os.getenv("HIVE_MODE", "auto").strip().lower()  # auto | pyhive | beeline
+
 # Official 14 Administrative Khans of Phnom Penh:
 # urban_zone, distance_to_cadt_km, WGS84 centroid lat/lon, and market benchmark median rent (USD)
 OFFICIAL_14_KHANS: Dict[str, Dict[str, object]] = {
