@@ -1,0 +1,27 @@
+# Normalize text files and keep LF line endings for cross-platform (Windows <-> Ubuntu/Docker) scripts
+* text=auto
+
+*.sh text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+*.hql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+Dockerfile* text eol=lf
+.env.example text eol=lf
+.gitignore text eol=lf
+
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.xlsx binary
+*.pbix binary
+*.gz binary

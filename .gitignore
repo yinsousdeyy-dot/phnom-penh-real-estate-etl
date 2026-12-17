@@ -2,9 +2,10 @@
 .env
 .streamlit/secrets.toml
 
-# Raw & intermediate local ETL snapshots (keep data/powerbi/*.csv tracked for Streamlit Cloud)
+# Raw, intermediate & backup local ETL snapshots (keep data/powerbi/*.csv tracked for Streamlit Cloud)
 data/raw/
 data/processed/
+data/backups/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/powerbi/.gitkeep

@@ -16,7 +16,7 @@ flowchart LR
     B --> C["Transform & YARN (Yin Sousdey + Ann Pengny)\nClean, KHR-to-USD, 14 Khans, YARN Job"]
     C --> D["Warehouse & DQ Gate (Thy Sereythi)\nPostgreSQL Staging -> DW Star Schema -> SQL DQ"]
     D --> E["Data Mart & Serving (Thy Sereythi)\nPostgreSQL mart.* + Power BI CSVs + Streamlit"]
-    F["Orchestration & Hosting (Pa Bory)\nVirtualBox + Ubuntu Server + Docker + Airflow"] -.-> A
+    F["Orchestration & Hosting (Pa Borey)\nVirtualBox + Ubuntu Server + Docker + Airflow"] -.-> A
     F -.-> B
     F -.-> C
     F -.-> D
@@ -45,7 +45,7 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
   - **Primary Survey + Privacy Gate:** Launch and collect real CADT Google Form responses, verify `normalize_survey_headers()` auto-maps all questions, and prove `strip_survey_pii()` removes names, student IDs, emails, phone numbers, and Telegram IDs *before* saving to disk/HDFS.
   - **Source Health Check Script:** Add a quick pre-check script that tests HTTP status and HTML card counts on all 3 portals so layout changes are caught early.
 
-### 3) Pa Bory — Pipeline Runner, Orchestration & Ubuntu Server Hosting
+### 3) Pa Borey — Pipeline Runner, Orchestration & Ubuntu Server Hosting
 - **Hardware Advantage:** **32 GB RAM, Intel Core i7 CPU, NVIDIA GPU** — ideal as the team's central server host.
 - **Primary Ownership:** VirtualBox VM setup, Ubuntu Server administration, Docker + Apache Airflow orchestration (`docker-compose.yml`, `Dockerfile.airflow`, `dags/phnom_penh_etl_dag.py`, `src/load/run_pipeline.py`).
 - **Smart Improvements & Tasks:**
@@ -56,7 +56,7 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
   - **Smart GPU / Powerhouse Bonus (Stretch Goal):** Use his strong CPU/GPU to test headless scraping for **Harbor Property** (JavaScript SPA) or run lightweight Khmer-to-English text enrichment on listing titles/amenities if time permits.
 
 ### 4) Ann Pengny — Raw Data Lake Engineer (Hadoop HDFS & YARN)
-- **Primary Ownership:** Hadoop installation, HDFS Raw & Processed Data Lake zones, and YARN job execution on Pa Bory's Ubuntu Server.
+- **Primary Ownership:** Hadoop installation, HDFS Raw & Processed Data Lake zones, and YARN job execution on Pa Borey's Ubuntu Server.
 - **Smart Improvements & Tasks:**
   - **Install & Verify Hadoop Stack:** Configure OpenJDK 11, passwordless SSH, `core-site.xml`, `hdfs-site.xml`, `yarn-site.xml`, and `mapred-site.xml`. Confirm live NameNode UI (`:9870`) and YARN ResourceManager UI (`:8088`).
   - **Medallion HDFS Folder Layout:** Design clear partitioned zones inside HDFS:
@@ -88,7 +88,7 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
 - **Workflow Columns:** `To Do` -> `In Progress` -> `In Review (PR)` -> `QA / Testing` -> `Done`
 - **Estimation Unit:** Story Points (`1` = ~1–2 hrs, `2` = half day, `3` = 1 day, `5` = 2–3 days, `8` = major build)
 - **Epics:**
-  - `EPIC-1`: Hosting, Ubuntu Server & Airflow Orchestration (Pa Bory)
+  - `EPIC-1`: Hosting, Ubuntu Server & Airflow Orchestration (Pa Borey)
   - `EPIC-2`: Primary & Secondary Data Extraction (Soeurn Tola)
   - `EPIC-3`: Hadoop HDFS & YARN Data Lake (Ann Pengny)
   - `EPIC-4`: Cleaning, Star Schema Warehouse & Quality Gate (Yin Sousdey & Thy Sereythi)
@@ -110,8 +110,8 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
 | Ticket ID | Epic | Task / User Story | Assignee | Priority | Pts | Acceptance Criteria (Done When...) |
 | :--- | :--- | :--- | :--- | :--- | :---: | :--- |
 | `PPDE-1` | EPIC-5 | Create Jira Scrum board, Epics, Git branch rules, and team workflow guide | Yin Sousdey | Highest | 2 | Jira board live with columns, Epics, Sprint 1 active; teammates added and branch rules shared. |
-| `PPDE-2` | EPIC-1 | Install VirtualBox & provision Ubuntu Server VM (16 GB RAM, 4–6 vCPU, 60 GB disk) | Pa Bory | Highest | 5 | Ubuntu Server boots smoothly; SSH works from Windows host; `01-ubuntu-base` snapshot saved. |
-| `PPDE-3` | EPIC-1 | Configure VM networking, port forwarding (`22`, `5432`, `8080`, `8088`, `9870`, `8501`), Docker & `.env` | Pa Bory | Highest | 3 | All teammates can verify SSH/UI access; `scripts/setup_env.py` generates real `.env` keys. |
+| `PPDE-2` | EPIC-1 | Install VirtualBox & provision Ubuntu Server VM (16 GB RAM, 4–6 vCPU, 60 GB disk) | Pa Borey | Highest | 5 | Ubuntu Server boots smoothly; SSH works from Windows host; `01-ubuntu-base` snapshot saved. |
+| `PPDE-3` | EPIC-1 | Configure VM networking, port forwarding (`22`, `5432`, `8080`, `8088`, `9870`, `8501`), Docker & `.env` | Pa Borey | Highest | 3 | All teammates can verify SSH/UI access; `scripts/setup_env.py` generates real `.env` keys. |
 | `PPDE-4` | EPIC-3 | Install Java (OpenJDK 11) + Apache Hadoop (HDFS & YARN) on Ubuntu Server | Ann Pengny | Highest | 5 | `start-dfs.sh` & `start-yarn.sh` succeed; NameNode (`:9870`) & YARN (`:8088`) UIs accessible. |
 | `PPDE-5` | EPIC-3 | Create Medallion HDFS directory structure (`/phnom_penh/bronze`, `/silver`, `/gold`) & permissions | Ann Pengny | High | 2 | Directories exist in `hdfs dfs -ls -R /phnom_penh`; read/write test passes from ETL user. |
 | `PPDE-6` | EPIC-2 | Audit & run live secondary scraping (`Khmer24`, `Realestate.com.kh`, `IPS Cambodia`) with strict `live` mode | Soeurn Tola | Highest | 3 | Raw CSV created in `data/raw/YYYY-MM-DD/web_listings.csv`; `validate_raw_extract` passes; 0 sample rows. |
@@ -120,10 +120,10 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
 | `PPDE-9` | EPIC-4 | Validate local-to-staging & staging-to-warehouse pipeline run (`load_staging.py` + `load_warehouse.py`) | Thy Sereythi | High | 3 | Real scraped batch loads idempotently (re-running same batch adds 0 duplicate rows via `listing_hash`). |
 | `PPDE-10` | EPIC-4 | Review transform rules (`clean_merge.py` & `quality_rules.py`) & run baseline `pytest` suite | Yin Sousdey | High | 3 | All existing unit tests pass; bug list logged into Sprint 2 (`Shophouse`, Khmer24 sale rows, RBAC, backfill). |
 | `PPDE-11` | EPIC-3 | Build Python HDFS client helper (`src/load/hdfs_client.py`) to upload raw CSV snapshots to HDFS Bronze | Ann Pengny | High | 5 | Running helper pushes `web_listings.csv` & `student_survey.csv` to HDFS and verifies file size. |
-| `PPDE-12` | EPIC-1 | Deploy Apache Airflow containers on Ubuntu Server & trigger baseline `phnom_penh_real_estate_etl_dag` | Pa Bory | High | 5 | Airflow UI (`:8080`) runs green for all 3 TaskGroups on real live data; `02-hadoop-airflow-ok` snapshot saved. |
+| `PPDE-12` | EPIC-1 | Deploy Apache Airflow containers on Ubuntu Server & trigger baseline `phnom_penh_real_estate_etl_dag` | Pa Borey | High | 5 | Airflow UI (`:8080`) runs green for all 3 TaskGroups on real live data; `02-hadoop-airflow-ok` snapshot saved. |
 
-**Sprint 1 Total:** **42 Story Points** (Yin Sousdey: 5 + reviews/Scrum, Soeurn Tola: 6, Pa Bory: 13, Ann Pengny: 12, Thy Sereythi: 6)  
-*Note: Pa Bory and Ann Pengny carry heavier setup work in Sprint 1 because infrastructure must come online first; Yin Sousdey, Soeurn Tola, and Thy Sereythi pick up heavier engineering depth in Sprint 2.*
+**Sprint 1 Total:** **42 Story Points** (Yin Sousdey: 5 + reviews/Scrum, Soeurn Tola: 6, Pa Borey: 13, Ann Pengny: 12, Thy Sereythi: 6)  
+*Note: Pa Borey and Ann Pengny carry heavier setup work in Sprint 1 because infrastructure must come online first; Yin Sousdey, Soeurn Tola, and Thy Sereythi pick up heavier engineering depth in Sprint 2.*
 
 ---
 
@@ -141,11 +141,11 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
 | `PPDE-19` | EPIC-4 | Enforce real PostgreSQL RBAC: sync `.env` passwords, run ETL as `etl_writer` and BI reads as `viz_reader` | Thy Sereythi | Highest | 5 | `etl_writer` runs staging/dw loads; `viz_reader` reads `mart.*` and is denied `SELECT` on `staging.*` & `dw.*`. |
 | `PPDE-20` | EPIC-4 | Upgrade Final SQL Quality Gate (`sql/03_data_quality.sql`) + add `dw.dq_audit_log` audit table | Thy Sereythi | Highest | 5 | Checks 4 pillars + 0 sample URLs + 0 PII patterns; logs every pass/fail run into `dw.dq_audit_log`. |
 | `PPDE-21` | EPIC-4 | Fix `export_powerbi.py` batch-date backfill priority, refresh `mart.*` views & benchmark indexes (`EXPLAIN ANALYZE`) | Thy Sereythi | High | 3 | Dated backfill reads correct batch CSV; all 3 `mart.vw_*` views refreshed; Power BI & Streamlit verified. |
-| `PPDE-22` | EPIC-1 | Update Airflow DAG (`phnom_penh_etl_dag.py`) to orchestrate Scrape -> HDFS Bronze -> Transform/YARN -> Warehouse -> DQ -> Export | Pa Bory | Highest | 5 | Full automated DAG runs end-to-end with green status, retries tested, and logs verified in Airflow UI. |
-| `PPDE-23` | EPIC-1 | Configure automated daily schedule (`0 2 * * *`), failure alerts, monitoring checks & final `03-demo-ready` VM snapshot | Pa Bory | High | 3 | Scheduled run completes unattended; rollback VM snapshot saved and tested before presentation. |
+| `PPDE-22` | EPIC-1 | Update Airflow DAG (`phnom_penh_etl_dag.py`) to orchestrate Scrape -> HDFS Bronze -> Transform/YARN -> Warehouse -> DQ -> Export | Pa Borey | Highest | 5 | Full automated DAG runs end-to-end with green status, retries tested, and logs verified in Airflow UI. |
+| `PPDE-23` | EPIC-1 | Configure automated daily schedule (`0 2 * * *`), failure alerts, monitoring checks & final `03-demo-ready` VM snapshot | Pa Borey | High | 3 | Scheduled run completes unattended; rollback VM snapshot saved and tested before presentation. |
 | `PPDE-24` | EPIC-5 | Expand `tests/test_transforms.py`, update `architecture_diagram.png` & run full team dry-run demo | Yin Sousdey | Highest | 5 | `pytest -q` 100% passing; updated architecture diagram + slide deck + live demo script ready for lecturers. |
 
-**Sprint 2 Total:** **48 Story Points** (Yin Sousdey: 8 + PR reviews/Scrum, Soeurn Tola: 11, Pa Bory: 8, Ann Pengny: 8, Thy Sereythi: 13)
+**Sprint 2 Total:** **48 Story Points** (Yin Sousdey: 8 + PR reviews/Scrum, Soeurn Tola: 11, Pa Borey: 8, Ann Pengny: 8, Thy Sereythi: 13)
 
 ---
 
@@ -161,7 +161,7 @@ Each member has a clear primary ownership area plus **smart Data Engineering upg
    - **Sousdey -> Sereythi:** Cleaned DataFrame always guarantees 14 official Khans, non-null `listing_hash`, and valid bounds (`$30–$10,000`, `10–1,500 sqm`).
    - **Everyone -> Bory:** All new Python/SQL scripts must be runnable via CLI (`python -m ...`) so Airflow can call them cleanly without manual steps.
 3. **Demo Day Live Proof Checklist (For Data Engineering Lecturers):**
-   - **Pa Bory:** Shows VirtualBox Ubuntu Server specs, Airflow DAG graph (`:8080`) all green.
+   - **Pa Borey:** Shows VirtualBox Ubuntu Server specs, Airflow DAG graph (`:8080`) all green.
    - **Soeurn Tola:** Shows live scraper log (`robots.txt` + `2s` delay + real Khmer24/Realestate/IPS rows + PII-stripped survey).
    - **Ann Pengny:** Shows Hadoop NameNode UI (`:9870`), `hdfs dfs -ls -R /phnom_penh`, and YARN ResourceManager UI (`:8088`) with `SUCCEEDED` job.
    - **Thy Sereythi:** Runs `psql` showing Star Schema row counts, `dw.dq_audit_log` passing, `viz_reader` blocked from `staging.*` (RBAC proof), and refreshed `mart.*` views.
