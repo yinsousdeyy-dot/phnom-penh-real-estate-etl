@@ -19,9 +19,10 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from datetime import date
 from pathlib import Path
-from typing import Dict
+from typing import Callable, Dict
 from urllib.parse import urlparse, urlunparse
 
 import requests
@@ -105,6 +106,36 @@ def _run_hdfs_cli(args: list[str]) -> str:
     return res.stdout.strip()
 
 
+_TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
+
+
+def _call_with_retry(
+    fn: Callable[[], requests.Response],
+    attempts: int = 3,
+    backoff_seconds: float = 0.5,
+) -> requests.Response:
+    """Retry transient WebHDFS network or 5xx/429 responses with exponential backoff."""
+    last_exc: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            resp = fn()
+            if getattr(resp, "status_code", 0) in _TRANSIENT_HTTP_CODES and attempt < attempts:
+                delay = backoff_seconds * (2 ** (attempt - 1))
+                logger.warning("Transient HTTP %s from WebHDFS; retrying in %.1fs (%d/%d).", resp.status_code, delay, attempt, attempts)
+                time.sleep(delay)
+                continue
+            return resp
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt >= attempts:
+                raise
+            delay = backoff_seconds * (2 ** (attempt - 1))
+            logger.warning("WebHDFS request error (%s); retrying in %.1fs (%d/%d).", exc, delay, attempt, attempts)
+            time.sleep(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
 def hdfs_mkdir(
     hdfs_dir: str,
     mode: str | None = None,
@@ -119,7 +150,7 @@ def hdfs_mkdir(
         return
 
     url = _webhdfs_url(hdfs_dir, op="MKDIRS", host=host, port=port, user=user)
-    resp = requests.put(url, timeout=15)
+    resp = _call_with_retry(lambda: requests.put(url, timeout=(5, 15)))
     resp.raise_for_status()
     payload = resp.json()
     if not payload.get("boolean", False):
@@ -158,18 +189,22 @@ def hdfs_put_file(
             user=user,
             extra_params={"overwrite": "true" if overwrite else "false"},
         )
-        init_resp = requests.put(create_url, allow_redirects=False, timeout=15)
+        init_resp = _call_with_retry(lambda: requests.put(create_url, allow_redirects=False, timeout=(5, 15)))
         if init_resp.status_code not in {307, 201}:
             init_resp.raise_for_status()
         if init_resp.status_code == 307:
             upload_url = _rewrite_redirect_host(init_resp.headers["Location"], host)
-            with src.open("rb") as fh:
-                put_resp = requests.put(
-                    upload_url,
-                    data=fh,
-                    headers={"Content-Type": "application/octet-stream"},
-                    timeout=60,
-                )
+
+            def _upload_once() -> requests.Response:
+                with src.open("rb") as fh:
+                    return requests.put(
+                        upload_url,
+                        data=fh,
+                        headers={"Content-Type": "application/octet-stream"},
+                        timeout=(5, 60),
+                    )
+
+            put_resp = _call_with_retry(_upload_once)
             put_resp.raise_for_status()
 
     logger.info("Uploaded %s (%d bytes) -> hdfs://%s (%s)", src.name, size_bytes, hdfs_dest, active_mode)
@@ -204,7 +239,7 @@ def hdfs_remove_path(
         user=user,
         extra_params={"recursive": "true" if recursive else "false"},
     )
-    resp = requests.delete(url, timeout=15)
+    resp = _call_with_retry(lambda: requests.delete(url, timeout=(5, 15)))
     resp.raise_for_status()
 
 
@@ -215,7 +250,7 @@ def check_hdfs_health(
 ) -> Dict[str, object]:
     """Verify NameNode WebHDFS connectivity by inspecting `/` status."""
     url = _webhdfs_url("/", op="GETFILESTATUS", host=host, port=port, user=user)
-    resp = requests.get(url, timeout=10)
+    resp = requests.get(url, timeout=(5, 10))
     resp.raise_for_status()
     return {"status": "UP", "endpoint": f"http://{host}:{port}", "root": resp.json().get("FileStatus", {})}
 
@@ -226,7 +261,7 @@ def check_yarn_health(
 ) -> Dict[str, object]:
     """Verify YARN ResourceManager REST API health (`:8088/ws/v1/cluster/info`)."""
     url = f"http://{host}:{port}/ws/v1/cluster/info"
-    resp = requests.get(url, timeout=10)
+    resp = requests.get(url, timeout=(5, 10))
     resp.raise_for_status()
     info = resp.json().get("clusterInfo", {})
     return {

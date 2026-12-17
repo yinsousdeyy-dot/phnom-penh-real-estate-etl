@@ -17,7 +17,6 @@ from typing import Dict
 import pandas as pd
 
 from src.config import DATA_RAW_DIR, PROJECT_ROOT, get_batch_dir
-from src.extract.generate_sample_data import generate_student_survey_excel
 from src.extract.scrape_portals import strip_pii
 
 logger = logging.getLogger(__name__)
@@ -125,7 +124,7 @@ def strip_survey_pii(df: pd.DataFrame) -> pd.DataFrame:
 def extract_student_survey(
     input_path: str | Path | None = None,
     batch_date: str | None = None,
-    generate_if_missing: bool = True,
+    generate_if_missing: bool = False,
 ) -> Path:
     """Read Google Form Excel/CSV export, map headers, strip PII, and save to data/raw/YYYY-MM-DD/student_survey.csv."""
     run_date = batch_date or date.today().isoformat()
@@ -138,10 +137,15 @@ def extract_student_survey(
 
     if not raw_input.exists():
         if generate_if_missing:
-            logger.info("Survey file %s not found; generating realistic CADT sample Excel.", raw_input)
+            from src.extract.generate_sample_data import generate_student_survey_excel
+
+            logger.warning("Survey file %s not found; generating sample Excel (test/dev only).", raw_input)
             generate_student_survey_excel(raw_input, batch_date=run_date)
         else:
-            raise FileNotFoundError(f"Student survey file not found: {raw_input}")
+            raise FileNotFoundError(
+                f"Student survey file not found: {raw_input}. "
+                "Export real Google Form responses or pass generate_if_missing=True only in tests."
+            )
 
     if raw_input.suffix.lower() in {".xlsx", ".xls"}:
         df = pd.read_excel(raw_input)

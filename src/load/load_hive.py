@@ -39,6 +39,25 @@ def build_hive_jdbc_url(
     return f"jdbc:hive2://{host}:{port}/{database}"
 
 
+DEFAULT_HIVE_DATABASE = "phnom_penh_lake"
+DEFAULT_HDFS_BASE_DIR = "/phnom_penh"
+
+
+def render_hive_ddl(
+    hql_text: str,
+    database: str = HIVE_DATABASE,
+    base_dir: str = HDFS_BASE_DIR,
+) -> str:
+    """Substitute configured HIVE_DATABASE and HDFS_BASE_DIR into 05_hive_datalake.hql."""
+    rendered = hql_text
+    clean_base = "/" + base_dir.strip("/")
+    if database and database != DEFAULT_HIVE_DATABASE:
+        rendered = rendered.replace(DEFAULT_HIVE_DATABASE, database)
+    if clean_base != DEFAULT_HDFS_BASE_DIR:
+        rendered = rendered.replace(f"'{DEFAULT_HDFS_BASE_DIR}/", f"'{clean_base}/")
+    return rendered
+
+
 def split_hql_statements(hql_text: str) -> List[str]:
     """Strip `--` line comments and split HiveQL script into executable statements."""
     cleaned_lines = []
@@ -173,7 +192,8 @@ def register_hive_datalake(
     """Initialize Hive Bronze/Silver/Gold external tables and register batch partitions."""
     run_date = batch_date or date.today().isoformat()
     ddl_file = hql_path or (SQL_DIR / "05_hive_datalake.hql")
-    ddl_stmts = split_hql_statements(ddl_file.read_text(encoding="utf-8"))
+    ddl_text = render_hive_ddl(ddl_file.read_text(encoding="utf-8"))
+    ddl_stmts = split_hql_statements(ddl_text)
     part_stmts = build_add_partition_statements(batch_date=run_date, include_gold=include_gold)
     all_stmts = ddl_stmts + part_stmts
 

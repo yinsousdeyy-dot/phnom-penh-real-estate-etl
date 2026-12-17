@@ -58,9 +58,28 @@ WORDCLOUD_STOPWORDS = set(STOPWORDS) | {
 }
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, max_entries=2)
 def _cached_dataset():
     return load_warehouse_dataset()
+
+
+@st.cache_data(max_entries=16, show_spinner=False)
+def _build_wordcloud_image(joined_tokens: str) -> np.ndarray:
+    wc = WordCloud(
+        width=800,
+        height=400,
+        background_color="white",
+        colormap="YlGnBu",
+        max_words=50,
+        collocations=False,
+        random_state=42,
+    ).generate(joined_tokens)
+    return wc.to_array()
+
+
+@st.cache_data(max_entries=8, show_spinner=False)
+def _df_to_csv_bytes(frame: pd.DataFrame) -> bytes:
+    return frame.to_csv(index=False).encode("utf-8")
 
 
 def show_chart(
@@ -101,7 +120,7 @@ def main() -> None:
         st.error(f"Unable to load market data: {exc}")
         st.stop()
 
-    raw_df = ds.fact_df.copy()
+    raw_df = ds.fact_df
 
     # ------------------------------------------------------------------ Sidebar
     st.sidebar.header("Filters")
@@ -126,7 +145,13 @@ def main() -> None:
     sel_tiers = st.sidebar.multiselect("Price tier", all_tiers, default=all_tiers)
 
     lo, hi = float(raw_df["monthly_rent_usd"].min()), float(raw_df["monthly_rent_usd"].max())
-    rent_range = st.sidebar.slider("Monthly rent ($)", lo, hi, (lo, hi), step=25.0)
+    if lo < hi:
+        rent_range = st.sidebar.slider("Monthly rent ($)", lo, hi, (lo, hi), step=25.0)
+    else:
+        st.sidebar.caption(f"Monthly rent: {_money(lo)} (single price in snapshot)")
+        rent_range = (lo, hi)
+
+    st.sidebar.caption(f"Data source: {ds.source_backend}")
 
     df = raw_df[
         raw_df["district_khan"].isin(sel_khans)
@@ -238,26 +263,34 @@ def main() -> None:
     # =========================================================== 2. DISTRICTS
     with tabs[1]:
         dev = reliable.copy()
-        dev["diff"] = (dev["median_rent"] - city_med).round(0)
-        dev = dev.sort_values("diff")
-        dev["dir"] = np.where(dev["diff"] >= 0, "▲ Above median", "▼ Below median")
-        dev["lbl"] = dev["diff"].apply(lambda v: f"▲ +${v:,.0f}" if v >= 0 else f"▼ -${abs(v):,.0f}")
+        if dev.empty:
+            with st.container(border=True, key="pp-card-dist1-empty"):
+                render_chart_header(
+                    f"Rent gap vs. city median ({_money(city_med)}/mo)",
+                    f"Districts with {MIN_SAMPLE}+ listings",
+                )
+                st.info(f"No district has at least {MIN_SAMPLE} listings under the current filters.")
+        else:
+            dev["diff"] = (dev["median_rent"] - city_med).round(0)
+            dev = dev.sort_values("diff")
+            dev["dir"] = np.where(dev["diff"] >= 0, "▲ Above median", "▼ Below median")
+            dev["lbl"] = dev["diff"].apply(lambda v: f"▲ +${v:,.0f}" if v >= 0 else f"▼ -${abs(v):,.0f}")
 
-        fig_d1 = px.bar(
-            dev,
-            x="diff",
-            y="district_khan",
-            orientation="h",
-            color="dir",
-            text="lbl",
-            color_discrete_map={"▲ Above median": POSITIVE_ACCENT, "▼ Below median": NEGATIVE_ACCENT},
-        )
-        fig_d1.add_vline(x=0, line_width=2, line_color="#0F172A")
-        fig_d1.update_traces(textposition="outside", cliponaxis=False)
-        min_d, max_d = min(float(dev["diff"].min()), -100.0), max(float(dev["diff"].max()), 100.0)
-        fig_d1.update_xaxes(range=[min_d - max(abs(min_d) * 0.35, 160.0), max_d + max(abs(max_d) * 0.35, 160.0)])
-        apply_chart_anatomy(fig_d1, x_title="Difference vs. city median ($/mo)", y_title="", height=410)
-        show_chart(fig_d1, "dist1", title=f"Rent gap vs. city median ({_money(city_med)}/mo)", subtitle=f"Districts with {MIN_SAMPLE}+ listings")
+            fig_d1 = px.bar(
+                dev,
+                x="diff",
+                y="district_khan",
+                orientation="h",
+                color="dir",
+                text="lbl",
+                color_discrete_map={"▲ Above median": POSITIVE_ACCENT, "▼ Below median": NEGATIVE_ACCENT},
+            )
+            fig_d1.add_vline(x=0, line_width=2, line_color="#0F172A")
+            fig_d1.update_traces(textposition="outside", cliponaxis=False)
+            min_d, max_d = min(float(dev["diff"].min()), -100.0), max(float(dev["diff"].max()), 100.0)
+            fig_d1.update_xaxes(range=[min_d - max(abs(min_d) * 0.35, 160.0), max_d + max(abs(max_d) * 0.35, 160.0)])
+            apply_chart_anatomy(fig_d1, x_title="Difference vs. city median ($/mo)", y_title="", height=410)
+            show_chart(fig_d1, "dist1", title=f"Rent gap vs. city median ({_money(city_med)}/mo)", subtitle=f"Districts with {MIN_SAMPLE}+ listings")
 
         c1, c2 = st.columns(2)
         top7 = khan_stats.head(7)["district_khan"].tolist()
@@ -295,9 +328,10 @@ def main() -> None:
             show_chart(fig_d3, "dist3", title="Furnishing mix by district", subtitle="Unfurnished → Semi → Fully furnished")
 
         mat = df.pivot_table(index="district_khan", columns="property_type", values="active_rent_usd", aggfunc="median").round(0)
-        fig_d4 = px.imshow(mat, text_auto=True, color_continuous_scale="Blues", aspect="auto", labels={"color": "Median ($)"})
-        apply_chart_anatomy(fig_d4, x_title="", y_title="", height=430, show_legend=False)
-        show_chart(fig_d4, "dist4", title="Median rent matrix: district × property type", subtitle="Monthly rent ($ USD)")
+        if not mat.empty:
+            fig_d4 = px.imshow(mat, text_auto=True, color_continuous_scale="Blues", aspect="auto", labels={"color": "Median ($)"})
+            apply_chart_anatomy(fig_d4, x_title="", y_title="", height=430, show_legend=False)
+            show_chart(fig_d4, "dist4", title="Median rent matrix: district × property type", subtitle="Monthly rent ($ USD)")
 
     # =========================================================== 3. PRICING & SIZE
     with tabs[2]:
@@ -306,10 +340,13 @@ def main() -> None:
         centers, bw = 0.5 * (edges[:-1] + edges[1:]), float(edges[1] - edges[0]) if len(edges) > 1 else 1.0
         fig_p1 = go.Figure(go.Bar(x=centers, y=counts, width=bw * 0.92, name="Listings", marker_color="#3B82F6", opacity=0.82))
         if len(rents) >= 3 and rents.nunique() > 1:
-            grid = np.linspace(float(rents.min()), float(rents.max()), 200)
-            fig_p1.add_trace(
-                go.Scatter(x=grid, y=stats.gaussian_kde(rents)(grid) * len(rents) * bw, mode="lines", name="Trend", line=dict(color="#1E3A8A", width=3))
-            )
+            try:
+                grid = np.linspace(float(rents.min()), float(rents.max()), 200)
+                fig_p1.add_trace(
+                    go.Scatter(x=grid, y=stats.gaussian_kde(rents)(grid) * len(rents) * bw, mode="lines", name="Trend", line=dict(color="#1E3A8A", width=3))
+                )
+            except (np.linalg.LinAlgError, ValueError):
+                pass
         fig_p1.add_vline(x=univ["median"], line_color="#059669", line_width=2)
         fig_p1.add_vline(x=univ["mean"], line_dash="dash", line_color="#DC2626", line_width=2)
         fig_p1.add_annotation(
@@ -347,7 +384,7 @@ def main() -> None:
             color="property_type",
             color_discrete_map=PROPERTY_TYPE_COLORS,
             box=True,
-            points="all",
+            points="all" if len(df) <= 500 else "outliers",
         )
         fig_p3.update_traces(spanmode="hard")
         fig_p3.update_yaxes(rangemode="nonnegative", range=[0, float(df["active_rent_usd"].max()) * 1.06])
@@ -367,7 +404,7 @@ def main() -> None:
             opacity=0.8,
         )
         sub_sz = "Monthly rent vs. floor size"
-        if ols:
+        if ols and df["area_sqm"].nunique() > 1:
             xs = np.linspace(float(df["area_sqm"].min()), float(df["area_sqm"].max()), 100)
             fig_p4.add_trace(
                 go.Scatter(x=xs, y=ols["intercept"] + ols["slope"] * xs, mode="lines", name="Trend", line=dict(color="#0F172A", width=2.2, dash="dash"))
@@ -399,23 +436,24 @@ def main() -> None:
             median_rent=("active_rent_usd", "median"),
             avg_ppsqm=("price_per_sqm", "mean"),
         )
-        fig_m1 = px.scatter_map(
-            mp,
-            lat="latitude",
-            lon="longitude",
-            size="listings",
-            color="median_rent",
-            color_continuous_scale="YlOrRd",
-            hover_name="district_khan",
-            hover_data={"listings": True, "median_rent": ":.0f", "avg_ppsqm": ":.1f", "latitude": False, "longitude": False},
-            labels={"median_rent": "Median ($)", "listings": "Listings", "avg_ppsqm": "Avg $/m²"},
-            size_max=38,
-            zoom=10.8,
-            center={"lat": 11.565, "lon": 104.895},
-            map_style="open-street-map",
-        )
-        apply_chart_anatomy(fig_m1, height=440, show_legend=False)
-        show_chart(fig_m1, "map1", title="Phnom Penh rental map", subtitle="Circle size = supply · Colour = median monthly rent")
+        if not mp.empty:
+            fig_m1 = px.scatter_map(
+                mp,
+                lat="latitude",
+                lon="longitude",
+                size="listings",
+                color="median_rent",
+                color_continuous_scale="YlOrRd",
+                hover_name="district_khan",
+                hover_data={"listings": True, "median_rent": ":.0f", "avg_ppsqm": ":.1f", "latitude": False, "longitude": False},
+                labels={"median_rent": "Median ($)", "listings": "Listings", "avg_ppsqm": "Avg $/m²"},
+                size_max=38,
+                zoom=10.8,
+                center={"lat": 11.565, "lon": 104.895},
+                map_style="open-street-map",
+            )
+            apply_chart_anatomy(fig_m1, height=440, show_legend=False)
+            show_chart(fig_m1, "map1", title="Phnom Penh rental map", subtitle="Circle size = supply · Colour = median monthly rent")
 
         tokens = _clean_keywords(df["amenities_text"])
         wc_col, kw_col = st.columns([1.2, 1.0])
@@ -423,8 +461,7 @@ def main() -> None:
             with st.container(border=True, key="pp-card-wc"):
                 render_chart_header("Listing keywords", "Most frequent property features")
                 if tokens:
-                    wc = WordCloud(width=800, height=400, background_color="white", colormap="YlGnBu", max_words=50, collocations=False).generate(" ".join(tokens))
-                    st.image(wc.to_array(), width="stretch")
+                    st.image(_build_wordcloud_image(" ".join(tokens)), width="stretch")
                 else:
                     st.info("No keywords for current filters.")
         with kw_col:
@@ -462,21 +499,21 @@ def main() -> None:
         d1, d2, d3 = st.columns(3)
         d1.download_button(
             "⬇️ Filtered listings CSV",
-            df.to_csv(index=False).encode("utf-8"),
+            _df_to_csv_bytes(df),
             "phnom_penh_filtered_listings.csv",
             "text/csv",
             width="stretch",
         )
         d2.download_button(
             "⬇️ District summary CSV",
-            tbls["vw_district_rent_summary"].to_csv(index=False).encode("utf-8"),
+            _df_to_csv_bytes(tbls["vw_district_rent_summary"]),
             "phnom_penh_district_summary.csv",
             "text/csv",
             width="stretch",
         )
         d3.download_button(
             "⬇️ Full BI listings CSV",
-            tbls["fact_rental_listings"].to_csv(index=False).encode("utf-8"),
+            _df_to_csv_bytes(tbls["fact_rental_listings"]),
             "phnom_penh_bi_listings.csv",
             "text/csv",
             width="stretch",

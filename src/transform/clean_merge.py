@@ -40,6 +40,23 @@ NUMBER_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)")
 NON_ASCII_PUNCT_RE = re.compile(r"[^a-z0-9,\s/]")
 MULTI_SPACE_RE = re.compile(r"\s+")
 
+# Common Khmer housing amenity keywords normalized to English before ASCII scrubbing
+KHMER_AMENITY_MAP: dict[str, str] = {
+    "ម៉ាស៊ីនត្រជាក់": " aircon ",
+    "ម៉ាសុិនត្រជាក់": " aircon ",
+    "វ៉ាយហ្វាយ": " wifi ",
+    "អ៊ីនធឺណិត": " wifi ",
+    "អុីនធឺណិត": " wifi ",
+    "អ៊ីនធឺណេត": " wifi ",
+    "ចំណតឡាន": " parking ",
+    "ចំណតម៉ូតូ": " parking moto ",
+    "ចំណត": " parking ",
+    "កន្លែងចត": " parking ",
+    "សន្តិសុខ": " security ",
+    "កាមេរ៉ាសុវត្ថិភាព": " cctv security ",
+    "កាមេរ៉ា": " cctv ",
+}
+
 # Pre-sort aliases longest-first so substring matching avoids partial collisions
 _SORTED_ALIASES = sorted(KHAN_ALIASES.items(), key=lambda kv: len(kv[0]), reverse=True)
 
@@ -68,7 +85,8 @@ def parse_price_to_usd(value: object, khr_rate: float = KHR_TO_USD_RATE) -> Opti
     if amount <= 0:
         return None
 
-    is_khr = ("khr" in lower) or ("riel" in lower) or ("៛" in raw) or (amount >= 50_000)
+    has_usd = ("$" in raw) or ("usd" in lower)
+    is_khr = ("khr" in lower) or ("riel" in lower) or ("៛" in raw) or ((not has_usd) and amount >= 50_000)
     if is_khr:
         amount = amount / khr_rate
 
@@ -136,10 +154,10 @@ def standardize_property_type(raw_type: object) -> str:
         return "Student Room"
     if "condo" in lower:
         return "Condominium"
-    if "borey" in lower or "villa" in lower or "house" in lower:
-        return "Borey/House"
     if "shop" in lower:
         return "Shophouse"
+    if "borey" in lower or "villa" in lower or "house" in lower:
+        return "Borey/House"
     return "Studio/Apartment"
 
 
@@ -167,6 +185,9 @@ def scrub_amenities_text(raw_text: object) -> str:
     text = EMAIL_RE.sub(" ", text)
     text = PHONE_RE.sub(" ", text)
     text = text.replace("[REDACTED]", " ")
+    for km_term, en_token in KHMER_AMENITY_MAP.items():
+        if km_term in text:
+            text = text.replace(km_term, en_token)
     text = text.lower()
     text = NON_ASCII_PUNCT_RE.sub(" ", text)
     text = MULTI_SPACE_RE.sub(" ", text).strip(" ,")

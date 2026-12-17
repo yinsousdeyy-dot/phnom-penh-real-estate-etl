@@ -13,7 +13,7 @@ from typing import Dict
 
 import pandas as pd
 
-from src.config import DATA_POWERBI_DIR, get_database_url
+from src.config import DATA_POWERBI_DIR, create_db_engine, get_database_url
 
 logger = logging.getLogger(__name__)
 
@@ -56,23 +56,24 @@ def _candidate_db_urls() -> list[tuple[str, str]]:
     if not os.getenv("POSTGRES_HOST"):
         return []
 
-    return [("admin", get_database_url(role="admin"))]
+    return [("viz", get_database_url(role="viz"))]
 
 
 def _load_from_postgres() -> WarehouseDataset | None:
-    """Attempt read-only query against PostgreSQL Star Schema & Data Mart if reachable."""
+    """Attempt read-only query against PostgreSQL Data Mart (mart.*) via viz_reader if reachable."""
     candidates = _candidate_db_urls()
     if not candidates:
         return None
 
     try:
-        from sqlalchemy import create_engine, text
+        from sqlalchemy import text
     except ImportError:
         return None
 
-    for _, db_url in candidates:
+    for role_label, db_url in candidates:
+        engine = None
         try:
-            engine = create_engine(db_url, connect_args={"connect_timeout": 2})
+            engine = create_db_engine(url=db_url, connect_timeout=2)
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1;"))
                 district_summary = pd.read_sql("SELECT * FROM mart.vw_district_rent_summary;", conn)
@@ -80,29 +81,25 @@ def _load_from_postgres() -> WarehouseDataset | None:
                 fact_df = pd.read_sql(
                     """
                     SELECT
-                        f.listing_key, f.listing_hash,
-                        l.district_khan, l.urban_zone, l.distance_to_cadt_km,
-                        l.latitude, l.longitude, l.benchmark_median_usd,
-                        p.property_category AS property_type, p.furnishing_status,
-                        d.full_date AS listing_date, d.day_of_week, d.month_name, d.quarter, d.year,
-                        s.source_name, s.source_type,
-                        f.monthly_rent_usd, f.monthly_rent_capped, f.area_sqm,
-                        f.price_per_sqm, f.bedrooms, f.is_outlier, f.z_score,
-                        f.affordability_tier, f.listing_title, f.image_url,
-                        f.amenities_text, f.has_wifi, f.has_aircon, f.has_parking, f.has_security
-                    FROM dw.fact_rental_listings f
-                    JOIN dw.dim_location l ON f.location_key = l.location_key
-                    JOIN dw.dim_property_type p ON f.property_type_key = p.property_type_key
-                    JOIN dw.dim_date d ON f.date_key = d.date_key
-                    JOIN dw.dim_source s ON f.source_key = s.source_key
-                    WHERE s.source_type = 'Secondary Web Scrape';
+                        listing_key, listing_hash,
+                        district_khan, urban_zone, distance_to_cadt_km,
+                        latitude, longitude, benchmark_median_usd,
+                        property_type, furnishing_status,
+                        listing_date, day_of_week, month_name, quarter, year,
+                        source_name, source_type,
+                        monthly_rent_usd, monthly_rent_capped, area_sqm,
+                        price_per_sqm, bedrooms, is_outlier, z_score,
+                        affordability_tier, listing_title, image_url,
+                        amenities_text, has_wifi, has_aircon, has_parking, has_security
+                    FROM mart.vw_rental_listings
+                    WHERE source_type = 'Secondary Web Scrape';
                     """,
                     conn,
                 )
-                dim_location = pd.read_sql("SELECT * FROM dw.dim_location;", conn)
-                dim_property_type = pd.read_sql("SELECT * FROM dw.dim_property_type;", conn)
-                dim_date = pd.read_sql("SELECT * FROM dw.dim_date;", conn)
-                dim_source = pd.read_sql("SELECT * FROM dw.dim_source;", conn)
+                dim_location = pd.read_sql("SELECT * FROM mart.vw_dim_location;", conn)
+                dim_property_type = pd.read_sql("SELECT * FROM mart.vw_dim_property_type;", conn)
+                dim_date = pd.read_sql("SELECT * FROM mart.vw_dim_date;", conn)
+                dim_source = pd.read_sql("SELECT * FROM mart.vw_dim_source;", conn)
                 if not fact_df.empty:
                     return WarehouseDataset(
                         fact_df=fact_df,
@@ -114,8 +111,16 @@ def _load_from_postgres() -> WarehouseDataset | None:
                         dim_source=dim_source,
                         source_backend="PostgreSQL Warehouse",
                     )
-        except Exception:
+        except Exception as exc:
+            logger.info(
+                "PostgreSQL (%s) unavailable or missing mart views (%s); falling back to CSV snapshot.",
+                role_label,
+                exc.__class__.__name__,
+            )
             continue
+        finally:
+            if engine is not None:
+                engine.dispose()
     return None
 
 

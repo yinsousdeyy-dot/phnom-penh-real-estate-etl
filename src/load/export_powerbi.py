@@ -19,7 +19,7 @@ from typing import Dict
 
 import pandas as pd
 
-from src.config import DATA_POWERBI_DIR, DATA_PROCESSED_DIR, OFFICIAL_14_KHANS, get_batch_dir
+from src.config import DATA_POWERBI_DIR, DATA_PROCESSED_DIR, OFFICIAL_14_KHANS
 from src.transform.quality_rules import safe_write_csv
 
 logger = logging.getLogger(__name__)
@@ -210,10 +210,19 @@ def export_star_schema_files(
     """Export all 7 Star Schema & Data Mart CSV files to `data/powerbi/`."""
     if df_clean is None:
         run_date = batch_date or date.today().isoformat()
-        dated_csv = get_batch_dir(run_date, base_dir=DATA_PROCESSED_DIR) / "clean_rental_listings.csv"
+        dated_csv = DATA_PROCESSED_DIR / run_date / "clean_rental_listings.csv"
         latest_csv = DATA_PROCESSED_DIR / "clean_rental_listings_latest.csv"
-        source_csv = latest_csv if latest_csv.exists() else dated_csv
-        if not source_csv.exists():
+        if dated_csv.exists():
+            source_csv = dated_csv
+        elif latest_csv.exists():
+            if batch_date is not None:
+                logger.warning(
+                    "Dated cleaned CSV %s not found; falling back to %s",
+                    dated_csv,
+                    latest_csv,
+                )
+            source_csv = latest_csv
+        else:
             raise FileNotFoundError(f"Cleaned dataset not found at {dated_csv} or {latest_csv}")
         df_clean = pd.read_csv(source_csv)
 

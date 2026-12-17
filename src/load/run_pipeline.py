@@ -6,7 +6,7 @@ import argparse
 import logging
 from datetime import date
 
-from src.config import ENABLE_HADOOP_HIVE
+from src.config import ENABLE_HADOOP_HIVE, create_db_engine
 from src.extract.scrape_portals import extract_web_listings, validate_raw_extract
 from src.load.export_powerbi import export_star_schema_files
 from src.load.hdfs_client import (
@@ -65,19 +65,23 @@ def run_end_to_end(
         )
         return
 
-    # Layer 2: Staging, Transformation & Data Lake (HDFS Silver + YARN + Hive)
-    load_raw_files_to_staging(batch_date=batch_date)
-    df_clean, _ = run_transform_pipeline(batch_date=batch_date, use_db=True)
+    # Layer 2 & 3: Share a single etl-role SQLAlchemy engine across all DB stages
+    db_engine = create_db_engine(role="etl")
+    try:
+        load_raw_files_to_staging(batch_date=batch_date, engine=db_engine)
+        df_clean, _ = run_transform_pipeline(batch_date=batch_date, use_db=True, engine=db_engine)
 
-    if with_hadoop_hive:
-        upload_clean_to_hdfs(batch_date=batch_date)
-        yarn_res = run_yarn_district_summary_job(batch_date=batch_date)
-        register_hive_datalake(batch_date=batch_date, include_gold=(yarn_res.get("status") == "SUCCEEDED"))
+        if with_hadoop_hive:
+            upload_clean_to_hdfs(batch_date=batch_date)
+            yarn_res = run_yarn_district_summary_job(batch_date=batch_date)
+            register_hive_datalake(batch_date=batch_date, include_gold=(yarn_res.get("status") == "SUCCEEDED"))
 
-    # Layer 3: Star Schema Warehouse, DQ Gates, Reporting Marts & Power BI Export
-    load_star_schema(batch_date=batch_date)
-    run_data_quality_checks()
-    refresh_reporting_views()
+        load_star_schema(batch_date=batch_date, engine=db_engine)
+        run_data_quality_checks(engine=db_engine)
+        refresh_reporting_views(engine=db_engine)
+    finally:
+        db_engine.dispose()
+
     export_star_schema_files(batch_date=batch_date, df_clean=df_clean)
     logger.info("=== End-to-End PostgreSQL Secondary-Source ETL Pipeline SUCCEEDED ===")
 
@@ -87,12 +91,20 @@ def main() -> None:
     parser.add_argument("--batch-date", default=date.today().isoformat(), help="Batch date (YYYY-MM-DD)")
     parser.add_argument("--skip-db", action="store_true", help="Run transform + Power BI export locally without PostgreSQL")
     parser.add_argument("--skip-scrape", action="store_true", help="Reuse existing data/raw/YYYY-MM-DD/web_listings.csv")
-    parser.add_argument(
+    lake_group = parser.add_mutually_exclusive_group()
+    lake_group.add_argument(
         "--with-hadoop-hive",
+        dest="with_hadoop_hive",
         action="store_true",
-        default=ENABLE_HADOOP_HIVE,
         help="Push Bronze/Silver CSVs to Hadoop HDFS, run YARN MapReduce & register Apache Hive partitions",
     )
+    lake_group.add_argument(
+        "--without-hadoop-hive",
+        dest="with_hadoop_hive",
+        action="store_false",
+        help="Skip Hadoop HDFS / YARN / Apache Hive even if ENABLE_HADOOP_HIVE=true in .env",
+    )
+    parser.set_defaults(with_hadoop_hive=ENABLE_HADOOP_HIVE)
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

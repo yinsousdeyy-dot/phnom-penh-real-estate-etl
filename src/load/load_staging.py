@@ -7,10 +7,10 @@ from datetime import date, datetime, timezone
 from typing import Dict
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from src.config import get_batch_dir, get_database_url
+from src.config import create_db_engine, get_batch_dir
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,6 @@ def load_raw_files_to_staging(
     if not web_csv.exists():
         raise FileNotFoundError(f"Missing raw web listings file: {web_csv}")
 
-    db_engine = engine or create_engine(get_database_url(role="admin"))
     ingested_ts = datetime.now(timezone.utc)
 
     df_web = pd.read_csv(web_csv, dtype=str)
@@ -56,10 +55,25 @@ def load_raw_files_to_staging(
             df_web[col] = None
     df_web = df_web[STG_WEB_COLS]
 
-    with db_engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE staging.stg_web_listings RESTART IDENTITY;"))
-
-    df_web.to_sql("stg_web_listings", db_engine, schema="staging", if_exists="append", index=False)
+    owns_engine = engine is None
+    db_engine = engine or create_db_engine(role="etl")
+    try:
+        # Keep TRUNCATE and bulk INSERT inside one transaction so a failed load
+        # never leaves staging.stg_web_listings empty.
+        with db_engine.begin() as conn:
+            conn.execute(text("TRUNCATE TABLE staging.stg_web_listings RESTART IDENTITY;"))
+            df_web.to_sql(
+                "stg_web_listings",
+                conn,
+                schema="staging",
+                if_exists="append",
+                index=False,
+                method="multi",
+                chunksize=500,
+            )
+    finally:
+        if owns_engine:
+            db_engine.dispose()
 
     counts = {"stg_web_listings": len(df_web)}
     logger.info("Loaded staging table for batch %s: %s", run_date, counts)

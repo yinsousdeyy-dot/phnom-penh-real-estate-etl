@@ -239,7 +239,9 @@ def render_listing_card_html(
     safe_title = html.escape(title.strip())
     safe_alt = html.escape(f"{prop_type} rental in {khan}, Phnom Penh")
     return (
-        f'<article class="pp-listing-card"><img src="{safe_url}" alt="{safe_alt}" loading="lazy" />'
+        f'<article class="pp-listing-card"><img src="{safe_url}" alt="{safe_alt}" '
+        f'loading="lazy" decoding="async" referrerpolicy="no-referrer" '
+        f'onerror="this.style.display=\'none\'" />'
         f'<p class="pp-listing-title">{safe_title}</p>'
         f'<p class="pp-listing-meta">{html.escape(khan)} · {html.escape(prop_type)} · {html.escape(furnishing)}</p>'
         f"<footer>${rent_usd:,.0f}/mo · {area_sqm:,.0f} m² (${ppsqm:,.1f}/m²)</footer></article>"

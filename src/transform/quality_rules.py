@@ -4,32 +4,55 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import tempfile
 from datetime import date
 from pathlib import Path
 from typing import Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
-from src.config import DATA_PROCESSED_DIR, OFFICIAL_14_KHANS, get_batch_dir, get_database_url
+from src.config import DATA_PROCESSED_DIR, OFFICIAL_14_KHANS, create_db_engine, get_batch_dir
 from src.transform.clean_merge import align_web_listings
 
 logger = logging.getLogger(__name__)
 
 
 def safe_write_csv(df: pd.DataFrame, path: Path) -> Path:
-    """Write DataFrame to CSV; if target file is locked (e.g. open in Excel), fall back cleanly."""
+    """Atomically write DataFrame to CSV; if locked (e.g. open in Excel), fall back cleanly."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
     try:
-        df.to_csv(path, index=False)
-        return path
-    except PermissionError:
-        alt_path = path.with_name(f"{path.stem}_latest{path.suffix}")
-        logger.warning("Target file %s is locked (open in another program); writing to %s", path, alt_path)
-        df.to_csv(alt_path, index=False)
-        return alt_path
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=path.parent,
+            prefix=f".{path.stem}_",
+            suffix=".tmp",
+            encoding="utf-8",
+            newline="",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            df.to_csv(tmp_file, index=False)
+
+        try:
+            os.replace(tmp_path, path)
+            tmp_path = None
+            return path
+        except PermissionError:
+            alt_path = path.with_name(f"{path.stem}_latest{path.suffix}")
+            logger.warning("Target file %s is locked (open in another program); writing to %s", path, alt_path)
+            os.replace(tmp_path, alt_path)
+            tmp_path = None
+            return alt_path
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def deduplicate_listings(df: pd.DataFrame) -> pd.DataFrame:
@@ -189,7 +212,7 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
 
     amen = work["amenities_text"].fillna("").astype(str).str.lower()
     work["has_wifi"] = amen.str.contains(r"wi[\s\-]?fi|internet", regex=True)
-    work["has_aircon"] = amen.str.contains(r"air\s*con|a/c|\bac\b", regex=True)
+    work["has_aircon"] = amen.str.contains(r"air[\s\-]*con(?:dition\w*)?|a/c|\bac\b", regex=True)
     work["has_parking"] = amen.str.contains(r"park|garage|moto", regex=True)
     work["has_security"] = amen.str.contains(r"security|guard|cctv|24/7", regex=True)
 
@@ -230,8 +253,13 @@ def run_transform_pipeline(
     """Read staged secondary web listings (PostgreSQL or raw CSV), run Steps 1–7, and save cleaned CSV."""
     run_date = batch_date or date.today().isoformat()
     if use_db:
-        db_engine = engine or create_engine(get_database_url(role="admin"))
-        df_web = pd.read_sql("SELECT * FROM staging.stg_web_listings;", db_engine)
+        owns_engine = engine is None
+        db_engine = engine or create_db_engine(role="etl")
+        try:
+            df_web = pd.read_sql("SELECT * FROM staging.stg_web_listings;", db_engine)
+        finally:
+            if owns_engine:
+                db_engine.dispose()
     else:
         raw_dir = get_batch_dir(run_date)
         df_web = pd.read_csv(raw_dir / "web_listings.csv", dtype=str)

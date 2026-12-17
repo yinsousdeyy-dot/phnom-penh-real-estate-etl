@@ -31,6 +31,8 @@ from urllib.robotparser import RobotFileParser
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from src.config import (
     SCRAPE_DELAY_SECONDS,
@@ -45,6 +47,13 @@ logger = logging.getLogger(__name__)
 # Patterns stripped at extraction so no seller PII is ever written to disk
 PHONE_PATTERN = re.compile(r"(?:\+?855[\s\-]?|0)(?:\d[\s\-]?){7,9}\d")
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+# Sale-only listing filter (drops Khmer/English "for sale" posts without hiding rental posts)
+SALE_LISTING_RE = re.compile(r"\b(?:for|urgent|quick)\s+sale\b|លក់", re.IGNORECASE)
+RENT_LISTING_RE = re.compile(r"\bfor\s+rent\b|\brental\b|ជួល", re.IGNORECASE)
+
+# Per-domain robots.txt cache to avoid re-fetching the same robots.txt for multiple targets
+_ROBOTS_CACHE: Dict[str, RobotFileParser | None] = {}
 
 # Live-verified Phnom Penh rental targets
 PORTAL_TARGETS = [
@@ -106,19 +115,68 @@ def strip_pii(text: str | None) -> str | None:
     return cleaned.strip()
 
 
-def is_scraping_allowed(url: str, user_agent: str = USER_AGENT) -> bool:
-    """Check a site's /robots.txt policy before sending scraping requests."""
+def is_sale_only_listing(title: str | None) -> bool:
+    """Return True if a listing title is clearly a for-sale post and not a rental."""
+    if not title:
+        return False
+    return bool(SALE_LISTING_RE.search(title)) and not bool(RENT_LISTING_RE.search(title))
+
+
+def clear_robots_cache() -> None:
+    """Clear the cached per-domain robots.txt parsers."""
+    _ROBOTS_CACHE.clear()
+
+
+def _build_http_session(user_agent: str = USER_AGENT) -> requests.Session:
+    """Create a pooled requests.Session with retries for transient HTTP errors."""
+    session = requests.Session()
+    retry = Retry(
+        total=3,
+        connect=2,
+        read=2,
+        backoff_factor=0.5,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET", "HEAD"}),
+        respect_retry_after_header=True,
+    )
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=8, pool_maxsize=8)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    session.headers.update({"User-Agent": user_agent, "Accept-Language": "en-US,en;q=0.9"})
+    return session
+
+
+def is_scraping_allowed(
+    url: str,
+    user_agent: str = USER_AGENT,
+    session: requests.Session | None = None,
+) -> bool:
+    """Check a site's /robots.txt policy (cached per domain) before sending scraping requests."""
     parsed = urlparse(url)
-    robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    if origin in _ROBOTS_CACHE:
+        cached = _ROBOTS_CACHE[origin]
+        return cached.can_fetch(user_agent, url) if cached is not None else False
+
+    robots_url = f"{origin}/robots.txt"
     parser = RobotFileParser()
+    http_get = session.get if session is not None else requests.get
     try:
-        resp = requests.get(robots_url, headers={"User-Agent": user_agent}, timeout=8)
-        if resp.status_code != 200:
+        resp = http_get(robots_url, headers={"User-Agent": user_agent}, timeout=(5, 8))
+        if resp.status_code == 404:
+            parser.parse([])
+            _ROBOTS_CACHE[origin] = parser
             return True
+        if resp.status_code != 200:
+            logger.warning("robots.txt at %s returned HTTP %s; skipping portal safely.", robots_url, resp.status_code)
+            _ROBOTS_CACHE[origin] = None
+            return False
         parser.parse(resp.text.splitlines())
+        _ROBOTS_CACHE[origin] = parser
         return parser.can_fetch(user_agent, url)
     except requests.RequestException as exc:
         logger.warning("Could not fetch %s (%s); skipping portal safely.", robots_url, exc)
+        _ROBOTS_CACHE[origin] = None
         return False
 
 
@@ -161,7 +219,7 @@ def _parse_khmer24(soup: BeautifulSoup, target: Dict[str, str], run_date: str) -
         raw_location = strip_pii(meta_ps[0].get_text(" ", strip=True)) if len(meta_ps) >= 1 else None
         meta_text = meta_ps[1].get_text(" ", strip=True) if len(meta_ps) >= 2 else ""
 
-        if not raw_title and not raw_price:
+        if (not raw_title and not raw_price) or is_sale_only_listing(raw_title):
             continue
 
         combined = f"{raw_title or ''} {meta_text}"
@@ -202,7 +260,7 @@ def _parse_realestate_kh(soup: BeautifulSoup, target: Dict[str, str], run_date: 
         raw_location = strip_pii(loc_el.get_text(" ", strip=True)) if loc_el else None
         meta_text = " ".join(meta_items)
 
-        if not raw_title and not raw_price:
+        if (not raw_title and not raw_price) or is_sale_only_listing(raw_title):
             continue
 
         combined = f"{raw_title or ''} {meta_text}"
@@ -286,41 +344,48 @@ def scrape_single_portal(
     max_pages: int = SCRAPE_MAX_PAGES,
     delay_seconds: float = SCRAPE_DELAY_SECONDS,
     batch_date: str | None = None,
+    session: requests.Session | None = None,
 ) -> List[Dict[str, object]]:
     """Politely scrape public rental listings from one configured Cambodian portal target."""
     records: List[Dict[str, object]] = []
     run_date = batch_date or date.today().isoformat()
     first_url = portal["url_template"].format(page=1)
 
-    if not is_scraping_allowed(first_url):
-        logger.info("robots.txt disallows scraping %s (%s); skipping.", portal["name"], first_url)
-        return records
+    owns_session = session is None
+    active_session = session or _build_http_session(USER_AGENT)
+    try:
+        if not is_scraping_allowed(first_url, session=active_session):
+            logger.info("robots.txt disallows scraping %s (%s); skipping.", portal["name"], first_url)
+            return records
 
-    parse_fn = PARSER_REGISTRY[portal["parser"]]
-    headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
+        parse_fn = PARSER_REGISTRY[portal["parser"]]
+        headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
 
-    for page in range(1, max_pages + 1):
-        url = portal["url_template"].format(page=page)
-        try:
-            response = requests.get(url, headers=headers, timeout=15)
-            if response.status_code != 200:
-                logger.warning("%s page %s returned HTTP %s", portal["name"], page, response.status_code)
+        for page in range(1, max_pages + 1):
+            url = portal["url_template"].format(page=page)
+            try:
+                response = active_session.get(url, headers=headers, timeout=(5, 15))
+                if response.status_code != 200:
+                    logger.warning("%s page %s returned HTTP %s", portal["name"], page, response.status_code)
+                    break
+
+                soup = BeautifulSoup(response.text, "lxml")
+                page_records = parse_fn(soup, portal, run_date)
+                if not page_records:
+                    logger.info("%s page %s returned 0 rental cards; stopping pagination.", portal["name"], page)
+                    break
+
+                records.extend(page_records)
+                logger.info("Scraped %d listings from %s (page %d)", len(page_records), portal["name"], page)
+            except requests.RequestException as exc:
+                logger.warning("Request error on %s page %s: %s", portal["name"], page, exc)
                 break
 
-            soup = BeautifulSoup(response.text, "lxml")
-            page_records = parse_fn(soup, portal, run_date)
-            if not page_records:
-                logger.info("%s page %s returned 0 rental cards; stopping pagination.", portal["name"], page)
-                break
-
-            records.extend(page_records)
-            logger.info("Scraped %d listings from %s (page %d)", len(page_records), portal["name"], page)
-        except requests.RequestException as exc:
-            logger.warning("Request error on %s page %s: %s", portal["name"], page, exc)
-            break
-
-        if page < max_pages:
-            time.sleep(delay_seconds)
+            if page < max_pages:
+                time.sleep(delay_seconds)
+    finally:
+        if owns_session:
+            active_session.close()
 
     return records
 
@@ -340,11 +405,15 @@ def extract_web_listings(
     run_date = batch_date or date.today().isoformat()
     out_dir = get_batch_dir(run_date)
     out_path = out_dir / "web_listings.csv"
+    clear_robots_cache()
 
     records: List[Dict[str, object]] = []
-    for portal in PORTAL_TARGETS:
-        records.extend(scrape_single_portal(portal, max_pages=max_pages, batch_date=run_date))
-        time.sleep(SCRAPE_DELAY_SECONDS)
+    with _build_http_session(USER_AGENT) as session:
+        for portal in PORTAL_TARGETS:
+            records.extend(
+                scrape_single_portal(portal, max_pages=max_pages, batch_date=run_date, session=session)
+            )
+            time.sleep(SCRAPE_DELAY_SECONDS)
 
     if not records:
         raise RuntimeError(

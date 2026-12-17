@@ -8,33 +8,58 @@ from pathlib import Path
 from typing import Dict
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from src.config import DATA_PROCESSED_DIR, OFFICIAL_14_KHANS, SQL_DIR, get_batch_dir, get_database_url
+from src.config import DATA_PROCESSED_DIR, OFFICIAL_14_KHANS, SQL_DIR, create_db_engine, get_batch_dir
 
 logger = logging.getLogger(__name__)
 
 
 def _ensure_warehouse_columns(conn) -> None:
-    """Idempotently add newer location/fact columns if running against an older initialized DB."""
-    conn.execute(
-        text(
-            """
-            ALTER TABLE dw.dim_location ADD COLUMN IF NOT EXISTS latitude NUMERIC(9, 6);
-            ALTER TABLE dw.dim_location ADD COLUMN IF NOT EXISTS longitude NUMERIC(9, 6);
-            ALTER TABLE dw.dim_location ADD COLUMN IF NOT EXISTS benchmark_median_usd NUMERIC(10, 2);
-            ALTER TABLE dw.fact_rental_listings ADD COLUMN IF NOT EXISTS listing_title TEXT;
-            ALTER TABLE dw.fact_rental_listings ADD COLUMN IF NOT EXISTS image_url TEXT;
-            """
-        )
-    )
+    """Idempotently add newer location/fact columns only when missing (safe for non-owner etl_writer)."""
+    expected = {
+        ("dim_location", "latitude"): "NUMERIC(9, 6)",
+        ("dim_location", "longitude"): "NUMERIC(9, 6)",
+        ("dim_location", "benchmark_median_usd"): "NUMERIC(10, 2)",
+        ("fact_rental_listings", "listing_title"): "TEXT",
+        ("fact_rental_listings", "image_url"): "TEXT",
+    }
+    try:
+        rows = conn.execute(
+            text(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'dw'
+                  AND table_name IN ('dim_location', 'fact_rental_listings');
+                """
+            )
+        ).fetchall()
+        existing = {(str(r[0]), str(r[1])) for r in rows}
+    except Exception:
+        existing = set()
+
+    for (table_name, col_name), col_type in expected.items():
+        if (table_name, col_name) not in existing:
+            conn.execute(text(f"ALTER TABLE dw.{table_name} ADD COLUMN IF NOT EXISTS {col_name} {col_type};"))
 
 
 def _upsert_dimensions(conn, df: pd.DataFrame) -> Dict[str, Dict]:
-    """Idempotently upsert all 4 dimension tables and return lookup key maps."""
+    """Idempotently batch-upsert all 4 dimension tables and return lookup key maps."""
     # 1. dim_location (14 official Phnom Penh Khans)
-    for khan, meta in OFFICIAL_14_KHANS.items():
+    loc_rows = [
+        {
+            "district_khan": khan,
+            "urban_zone": meta["urban_zone"],
+            "distance_to_cadt_km": meta["distance_to_cadt_km"],
+            "latitude": meta["latitude"],
+            "longitude": meta["longitude"],
+            "benchmark_median_usd": meta["benchmark_median_usd"],
+        }
+        for khan, meta in OFFICIAL_14_KHANS.items()
+    ]
+    if loc_rows:
         conn.execute(
             text(
                 """
@@ -54,19 +79,15 @@ def _upsert_dimensions(conn, df: pd.DataFrame) -> Dict[str, Dict]:
                     benchmark_median_usd = EXCLUDED.benchmark_median_usd;
                 """
             ),
-            {
-                "district_khan": khan,
-                "urban_zone": meta["urban_zone"],
-                "distance_to_cadt_km": meta["distance_to_cadt_km"],
-                "latitude": meta["latitude"],
-                "longitude": meta["longitude"],
-                "benchmark_median_usd": meta["benchmark_median_usd"],
-            },
+            loc_rows,
         )
 
     # 2. dim_property_type
-    prop_pairs = df[["property_type", "furnishing_status"]].drop_duplicates().to_dict("records")
-    for pair in prop_pairs:
+    prop_rows = [
+        {"property_category": pt, "furnishing_status": fs}
+        for pt, fs in df[["property_type", "furnishing_status"]].drop_duplicates().itertuples(index=False, name=None)
+    ]
+    if prop_rows:
         conn.execute(
             text(
                 """
@@ -75,17 +96,23 @@ def _upsert_dimensions(conn, df: pd.DataFrame) -> Dict[str, Dict]:
                 ON CONFLICT (property_category, furnishing_status) DO NOTHING;
                 """
             ),
-            {
-                "property_category": pair["property_type"],
-                "furnishing_status": pair["furnishing_status"],
-            },
+            prop_rows,
         )
 
     # 3. dim_date
     unique_dates = pd.to_datetime(df["listing_date"]).dt.date.dropna().unique()
-    for d in unique_dates:
-        dt = datetime(d.year, d.month, d.day)
-        quarter = f"Q{(d.month - 1) // 3 + 1}"
+    date_rows = [
+        {
+            "date_key": int(d.strftime("%Y%m%d")),
+            "full_date": d,
+            "day_of_week": datetime(d.year, d.month, d.day).strftime("%A"),
+            "month_name": datetime(d.year, d.month, d.day).strftime("%B"),
+            "quarter": f"Q{(d.month - 1) // 3 + 1}",
+            "year": d.year,
+        }
+        for d in unique_dates
+    ]
+    if date_rows:
         conn.execute(
             text(
                 """
@@ -94,19 +121,12 @@ def _upsert_dimensions(conn, df: pd.DataFrame) -> Dict[str, Dict]:
                 ON CONFLICT (date_key) DO NOTHING;
                 """
             ),
-            {
-                "date_key": int(d.strftime("%Y%m%d")),
-                "full_date": d,
-                "day_of_week": dt.strftime("%A"),
-                "month_name": dt.strftime("%B"),
-                "quarter": quarter,
-                "year": d.year,
-            },
+            date_rows,
         )
 
     # 4. dim_source
-    src_pairs = df[["source_name", "source_type"]].drop_duplicates().to_dict("records")
-    for pair in src_pairs:
+    src_rows = df[["source_name", "source_type"]].drop_duplicates().to_dict("records")
+    if src_rows:
         conn.execute(
             text(
                 """
@@ -116,7 +136,7 @@ def _upsert_dimensions(conn, df: pd.DataFrame) -> Dict[str, Dict]:
                 SET source_type = EXCLUDED.source_type;
                 """
             ),
-            pair,
+            src_rows,
         )
 
     loc_map = {
@@ -153,7 +173,8 @@ def load_star_schema(
         logger.warning("Cleaned dataset is empty; skipping warehouse load.")
         return 0
 
-    db_engine = engine or create_engine(get_database_url(role="admin"))
+    owns_engine = engine is None
+    db_engine = engine or create_db_engine(role="etl")
 
     upsert_fact_sql = text(
         """
@@ -233,70 +254,151 @@ def load_star_schema(
         """
     )
 
-    with db_engine.begin() as conn:
-        _ensure_warehouse_columns(conn)
-        maps = _upsert_dimensions(conn, df)
-        records = []
-        for _, row in df.iterrows():
-            d_obj = pd.to_datetime(row["listing_date"]).date()
-            records.append(
-                {
-                    "listing_hash": str(row["listing_hash"]),
-                    "location_key": maps["location"][row["district_khan"]],
-                    "property_type_key": maps["property_type"][(row["property_type"], row["furnishing_status"])],
-                    "date_key": int(d_obj.strftime("%Y%m%d")),
-                    "source_key": maps["source"][row["source_name"]],
-                    "monthly_rent_usd": float(row["monthly_rent_usd"]),
-                    "monthly_rent_capped": float(row["monthly_rent_capped"]),
-                    "area_sqm": float(row["area_sqm"]),
-                    "price_per_sqm": float(row["price_per_sqm"]),
-                    "bedrooms": int(row["bedrooms"]),
-                    "is_outlier": bool(row["is_outlier"]),
-                    "z_score": None if pd.isna(row["z_score"]) else float(row["z_score"]),
-                    "affordability_tier": str(row["affordability_tier"]),
-                    "listing_title": "" if pd.isna(row.get("listing_title")) else str(row.get("listing_title")),
-                    "image_url": "" if pd.isna(row.get("image_url")) else str(row.get("image_url")),
-                    "amenities_text": "" if pd.isna(row["amenities_text"]) else str(row["amenities_text"]),
-                    "has_wifi": bool(row["has_wifi"]),
-                    "has_aircon": bool(row["has_aircon"]),
-                    "has_parking": bool(row["has_parking"]),
-                    "has_security": bool(row["has_security"]),
-                    "commute_minutes": None if pd.isna(row["commute_minutes"]) else float(row["commute_minutes"]),
-                    "satisfaction_rating": None
-                    if pd.isna(row["satisfaction_rating"])
-                    else int(row["satisfaction_rating"]),
-                }
-            )
+    parsed_dates = pd.to_datetime(df["listing_date"], errors="coerce").dt.date.tolist()
+    has_title = "listing_title" in df.columns
+    has_image = "image_url" in df.columns
 
-        conn.execute(upsert_fact_sql, records)
+    try:
+        with db_engine.begin() as conn:
+            _ensure_warehouse_columns(conn)
+            maps = _upsert_dimensions(conn, df)
+            records = []
+            for row, d_obj in zip(df.itertuples(index=False), parsed_dates):
+                if d_obj is None or pd.isna(d_obj):
+                    continue
+                raw_title = getattr(row, "listing_title", None) if has_title else None
+                raw_image = getattr(row, "image_url", None) if has_image else None
+                records.append(
+                    {
+                        "listing_hash": str(row.listing_hash),
+                        "location_key": maps["location"][row.district_khan],
+                        "property_type_key": maps["property_type"][(row.property_type, row.furnishing_status)],
+                        "date_key": int(d_obj.strftime("%Y%m%d")),
+                        "source_key": maps["source"][row.source_name],
+                        "monthly_rent_usd": float(row.monthly_rent_usd),
+                        "monthly_rent_capped": float(row.monthly_rent_capped),
+                        "area_sqm": float(row.area_sqm),
+                        "price_per_sqm": float(row.price_per_sqm),
+                        "bedrooms": int(row.bedrooms),
+                        "is_outlier": bool(row.is_outlier),
+                        "z_score": None if pd.isna(row.z_score) else float(row.z_score),
+                        "affordability_tier": str(row.affordability_tier),
+                        "listing_title": "" if pd.isna(raw_title) else str(raw_title),
+                        "image_url": "" if pd.isna(raw_image) else str(raw_image),
+                        "amenities_text": "" if pd.isna(row.amenities_text) else str(row.amenities_text),
+                        "has_wifi": bool(row.has_wifi),
+                        "has_aircon": bool(row.has_aircon),
+                        "has_parking": bool(row.has_parking),
+                        "has_security": bool(row.has_security),
+                        "commute_minutes": None if pd.isna(row.commute_minutes) else float(row.commute_minutes),
+                        "satisfaction_rating": None
+                        if pd.isna(row.satisfaction_rating)
+                        else int(row.satisfaction_rating),
+                    }
+                )
+
+            if records:
+                conn.execute(upsert_fact_sql, records)
+    finally:
+        if owns_engine:
+            db_engine.dispose()
 
     logger.info("Idempotently upserted %d rows into dw.fact_rental_listings.", len(records))
     return len(records)
 
 
+def _record_dq_failure(db_engine: Engine, message: str) -> None:
+    """Persist a FAILED DQ audit entry in its own transaction after the DQ block rolls back."""
+    try:
+        with db_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE IF NOT EXISTS dw.dq_audit_log (
+                        audit_id      BIGSERIAL PRIMARY KEY,
+                        checked_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        status        VARCHAR(16) NOT NULL,
+                        total_rows    BIGINT NOT NULL DEFAULT 0,
+                        outlier_rows  BIGINT NOT NULL DEFAULT 0,
+                        message       TEXT NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO dw.dq_audit_log (status, message)
+                    VALUES ('FAILED', :message);
+                    """
+                ),
+                {"message": message[:1000]},
+            )
+    except Exception as log_exc:
+        logger.warning("Could not write FAILED record to dw.dq_audit_log: %s", log_exc)
+
+
 def run_data_quality_checks(engine: Engine | None = None, sql_path: Path | None = None) -> None:
     """Execute automated SQL data quality assertions (sql/03_data_quality.sql)."""
-    db_engine = engine or create_engine(get_database_url(role="admin"))
+    owns_engine = engine is None
+    db_engine = engine or create_db_engine(role="etl")
     dq_file = sql_path or (SQL_DIR / "03_data_quality.sql")
     sql_body = dq_file.read_text(encoding="utf-8")
 
-    with db_engine.begin() as conn:
-        conn.execute(text(sql_body))
+    try:
+        try:
+            with db_engine.begin() as conn:
+                conn.execute(text(sql_body))
+        except Exception as exc:
+            _record_dq_failure(db_engine, str(exc))
+            raise
+    finally:
+        if owns_engine:
+            db_engine.dispose()
     logger.info("Automated SQL Data Quality assertions PASSED.")
 
 
+MART_MATERIALIZED_VIEWS = (
+    "mart.vw_district_rent_summary",
+    "mart.vw_property_type_summary",
+    "mart.vw_student_budget_vs_supply",
+)
+
+
 def refresh_reporting_views(engine: Engine | None = None) -> None:
-    """Refresh all reporting materialized views in the mart schema."""
-    db_engine = engine or create_engine(get_database_url(role="admin"))
+    """Refresh all reporting materialized views using separate transactions to avoid aborted-tx errors.
+
+    Tries REFRESH MATERIALIZED VIEW CONCURRENTLY first (non-blocking for readers), falls back
+    to standard REFRESH (e.g. if initially unpopulated), and recreates via 04_reporting_views.sql
+    in a fresh transaction if any view is missing.
+    """
+    owns_engine = engine is None
+    db_engine = engine or create_db_engine(role="etl")
     views_sql = (SQL_DIR / "04_reporting_views.sql").read_text(encoding="utf-8")
-    with db_engine.begin() as conn:
-        try:
-            conn.execute(text("REFRESH MATERIALIZED VIEW mart.vw_district_rent_summary;"))
-            conn.execute(text("REFRESH MATERIALIZED VIEW mart.vw_property_type_summary;"))
-            conn.execute(text("REFRESH MATERIALIZED VIEW mart.vw_student_budget_vs_supply;"))
-        except Exception:
-            conn.execute(text(views_sql))
-    logger.info("Refreshed reporting Data Mart materialized views.")
+
+    needs_recreate = False
+    try:
+        for view_name in MART_MATERIALIZED_VIEWS:
+            try:
+                with db_engine.begin() as conn:
+                    conn.execute(text(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {view_name};"))
+            except Exception as conc_exc:
+                logger.info("Concurrent refresh unavailable for %s (%s); trying standard refresh.", view_name, conc_exc)
+                try:
+                    with db_engine.begin() as conn:
+                        conn.execute(text(f"REFRESH MATERIALIZED VIEW {view_name};"))
+                except Exception as std_exc:
+                    logger.warning("Standard refresh failed for %s (%s); will recreate mart views.", view_name, std_exc)
+                    needs_recreate = True
+                    break
+
+        if needs_recreate:
+            with db_engine.begin() as conn:
+                conn.execute(text(views_sql))
+    finally:
+        if owns_engine:
+            db_engine.dispose()
+    logger.info("Refreshed reporting Data Mart materialized views (recreated=%s).", needs_recreate)
 
 
 if __name__ == "__main__":

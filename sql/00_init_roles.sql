@@ -15,7 +15,8 @@ CREATE SCHEMA IF NOT EXISTS staging;
 CREATE SCHEMA IF NOT EXISTS dw;
 CREATE SCHEMA IF NOT EXISTS mart;
 
--- Create RBAC roles idempotently
+-- Create RBAC roles idempotently (placeholder passwords are immediately synced
+-- from .env by sql/05_sync_roles.sh on init or scripts/sync_pg_roles.py anytime)
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'etl_writer') THEN
@@ -52,3 +53,7 @@ GRANT USAGE ON SCHEMA mart TO viz_reader;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA mart
     GRANT SELECT ON TABLES TO viz_reader;
+
+-- Ensure etl_writer owns & can refresh materialized views created later
+ALTER DEFAULT PRIVILEGES IN SCHEMA mart
+    GRANT USAGE, SELECT ON SEQUENCES TO etl_writer;

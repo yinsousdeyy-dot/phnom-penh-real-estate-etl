@@ -6,6 +6,7 @@ import os
 from datetime import date
 from pathlib import Path
 from typing import Dict
+from urllib.parse import quote_plus
 
 from dotenv import load_dotenv
 
@@ -260,7 +261,7 @@ def get_batch_dir(batch_date: str | None = None, base_dir: Path = DATA_RAW_DIR) 
 
 
 def get_database_url(role: str = "admin") -> str:
-    """Build SQLAlchemy PostgreSQL connection URL from environment variables."""
+    """Build URL-encoded SQLAlchemy PostgreSQL connection URL from environment variables."""
     host = os.getenv("POSTGRES_HOST", "localhost")
     port = os.getenv("POSTGRES_PORT", "5432")
     db = os.getenv("POSTGRES_DB", "phnom_penh_realestate")
@@ -275,4 +276,20 @@ def get_database_url(role: str = "admin") -> str:
         user = os.getenv("POSTGRES_USER", "etl_admin")
         password = os.getenv("POSTGRES_PASSWORD", "change_me_strong_password")
 
-    return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db}"
+    return f"postgresql+psycopg2://{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{quote_plus(db)}"
+
+
+def create_db_engine(
+    role: str = "admin",
+    connect_timeout: int = 5,
+    url: str | None = None,
+):
+    """Create a SQLAlchemy Engine with pre-ping health checks and explicit connect timeout."""
+    from sqlalchemy import create_engine
+
+    db_url = url or get_database_url(role=role)
+    return create_engine(
+        db_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": connect_timeout},
+    )

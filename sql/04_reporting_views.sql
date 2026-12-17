@@ -92,6 +92,15 @@ GROUP BY
     f.affordability_tier
 ORDER BY listing_count DESC, l.district_khan ASC;
 
+CREATE UNIQUE INDEX idx_mart_property_type_combo
+    ON mart.vw_property_type_summary (
+        district_khan,
+        urban_zone,
+        property_category,
+        furnishing_status,
+        affordability_tier
+    );
+
 -- View 3: CADT Student Budget vs. Affordable Supply (<= 10 km from CADT, < $300/mo)
 -- Works immediately on Secondary Web Scrape; seamlessly joins Primary Survey when added later.
 CREATE MATERIALIZED VIEW mart.vw_student_budget_vs_supply AS
@@ -147,9 +156,93 @@ ORDER BY distance_to_cadt_km ASC, district_khan ASC;
 CREATE UNIQUE INDEX idx_mart_student_budget_khan
     ON mart.vw_student_budget_vs_supply (district_khan);
 
--- Ensure viz_reader has read-only access to all Data Mart views
-GRANT USAGE ON SCHEMA mart TO viz_reader;
-GRANT SELECT ON mart.vw_district_rent_summary TO viz_reader;
-GRANT SELECT ON mart.vw_property_type_summary TO viz_reader;
-GRANT SELECT ON mart.vw_student_budget_vs_supply TO viz_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA mart TO viz_reader;
+-- Standard read-only views so viz_reader can power Streamlit, SDA & Power BI
+-- strictly via mart.* without ever being granted access to staging.* or dw.*
+CREATE OR REPLACE VIEW mart.vw_rental_listings AS
+SELECT
+    f.listing_key,
+    f.listing_hash,
+    l.district_khan,
+    l.urban_zone,
+    l.distance_to_cadt_km,
+    l.latitude,
+    l.longitude,
+    l.benchmark_median_usd,
+    p.property_category AS property_type,
+    p.furnishing_status,
+    d.full_date AS listing_date,
+    d.day_of_week,
+    d.month_name,
+    d.quarter,
+    d.year,
+    s.source_name,
+    s.source_type,
+    f.monthly_rent_usd,
+    f.monthly_rent_capped,
+    f.area_sqm,
+    f.price_per_sqm,
+    f.bedrooms,
+    f.is_outlier,
+    f.z_score,
+    f.affordability_tier,
+    f.listing_title,
+    f.image_url,
+    f.amenities_text,
+    f.has_wifi,
+    f.has_aircon,
+    f.has_parking,
+    f.has_security,
+    f.commute_minutes,
+    f.satisfaction_rating
+FROM dw.fact_rental_listings f
+JOIN dw.dim_location l ON f.location_key = l.location_key
+JOIN dw.dim_property_type p ON f.property_type_key = p.property_type_key
+JOIN dw.dim_date d ON f.date_key = d.date_key
+JOIN dw.dim_source s ON f.source_key = s.source_key;
+
+CREATE OR REPLACE VIEW mart.vw_dim_location AS
+SELECT * FROM dw.dim_location;
+
+CREATE OR REPLACE VIEW mart.vw_dim_property_type AS
+SELECT * FROM dw.dim_property_type;
+
+CREATE OR REPLACE VIEW mart.vw_dim_date AS
+SELECT * FROM dw.dim_date;
+
+CREATE OR REPLACE VIEW mart.vw_dim_source AS
+SELECT * FROM dw.dim_source;
+
+-- Transfer mart view ownership to etl_writer (when role exists) so
+-- Airflow ETL tasks can run REFRESH MATERIALIZED VIEW CONCURRENTLY and recreate views.
+-- (In PostgreSQL, regular views execute with owner privileges, so viz_reader can
+-- query mart.* while remaining blocked from staging.* and dw.*.)
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'etl_writer') THEN
+        ALTER MATERIALIZED VIEW mart.vw_district_rent_summary OWNER TO etl_writer;
+        ALTER MATERIALIZED VIEW mart.vw_property_type_summary OWNER TO etl_writer;
+        ALTER MATERIALIZED VIEW mart.vw_student_budget_vs_supply OWNER TO etl_writer;
+        ALTER VIEW mart.vw_rental_listings OWNER TO etl_writer;
+        ALTER VIEW mart.vw_dim_location OWNER TO etl_writer;
+        ALTER VIEW mart.vw_dim_property_type OWNER TO etl_writer;
+        ALTER VIEW mart.vw_dim_date OWNER TO etl_writer;
+        ALTER VIEW mart.vw_dim_source OWNER TO etl_writer;
+    END IF;
+END $$;
+
+-- Ensure viz_reader has read-only access to all Data Mart views ONLY
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'viz_reader') THEN
+        GRANT USAGE ON SCHEMA mart TO viz_reader;
+        GRANT SELECT ON mart.vw_district_rent_summary TO viz_reader;
+        GRANT SELECT ON mart.vw_property_type_summary TO viz_reader;
+        GRANT SELECT ON mart.vw_student_budget_vs_supply TO viz_reader;
+        GRANT SELECT ON mart.vw_rental_listings TO viz_reader;
+        GRANT SELECT ON mart.vw_dim_location TO viz_reader;
+        GRANT SELECT ON mart.vw_dim_property_type TO viz_reader;
+        GRANT SELECT ON mart.vw_dim_date TO viz_reader;
+        GRANT SELECT ON mart.vw_dim_source TO viz_reader;
+        GRANT SELECT ON ALL TABLES IN SCHEMA mart TO viz_reader;
+    END IF;
+END $$;
