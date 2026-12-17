@@ -1,5 +1,12 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 x-airflow-common: &airflow-common
   image: pp-realestate-airflow:latest
+  logging: *default-logging
   build:
     context: .
     dockerfile: Dockerfile.airflow
@@ -7,6 +14,8 @@ x-airflow-common: &airflow-common
   dns:
     - 8.8.8.8
     - 1.1.1.1
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   env_file:
     - .env
   environment:
@@ -33,6 +42,7 @@ services:
     image: postgres:15-alpine
     container_name: pp_realestate_postgres
     restart: unless-stopped
+    logging: *default-logging
     dns:
       - 8.8.8.8
       - 1.1.1.1
@@ -50,6 +60,7 @@ services:
       - ./sql/01_init_staging.sql:/docker-entrypoint-initdb.d/01_init_staging.sql:ro
       - ./sql/02_init_warehouse.sql:/docker-entrypoint-initdb.d/02_init_warehouse.sql:ro
       - ./sql/04_reporting_views.sql:/docker-entrypoint-initdb.d/04_reporting_views.sql:ro
+      - ./sql/05_sync_roles.sh:/docker-entrypoint-initdb.d/05_sync_roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-etl_admin} -d ${POSTGRES_DB:-phnom_penh_realestate}"]
       interval: 5s
@@ -80,6 +91,12 @@ services:
     ports:
       - "8080:8080"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/health | grep -q healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -91,6 +108,12 @@ services:
     container_name: pp_realestate_airflow_scheduler
     command: scheduler
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
